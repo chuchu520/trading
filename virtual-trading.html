@@ -1,0 +1,1168 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">
+<title>模擬交易所 · 虛擬下單</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root{
+    --bg:#0B1220;
+    --bg-alt:#0E1526;
+    --surface:#131B2E;
+    --surface-2:#1B2740;
+    --border:#24304A;
+    --text:#EDEFF4;
+    --text-dim:#8993A8;
+    --text-faint:#5A657D;
+    --accent:#E8A94C;
+    --accent-soft:rgba(232,169,76,0.14);
+    --gain:#33D17A;
+    --gain-bg:rgba(51,209,122,0.12);
+    --loss:#FF6B6B;
+    --loss-bg:rgba(255,107,107,0.12);
+    --radius:12px;
+    --font-display:'Fraunces', serif;
+    --font-body:'Inter', system-ui, -apple-system, sans-serif;
+    --font-mono:'IBM Plex Mono', ui-monospace, monospace;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:var(--font-body);
+    -webkit-font-smoothing:antialiased;
+    min-height:100vh;
+  }
+  a{color:inherit;}
+  button{font-family:inherit;}
+  ::selection{background:var(--accent-soft);}
+
+  /* ---------- Ticker tape ---------- */
+  .ticker-wrap{
+    background:var(--bg-alt);
+    border-bottom:1px solid var(--border);
+    overflow:hidden;
+    white-space:nowrap;
+    position:relative;
+    height:36px;
+    display:flex;
+    align-items:center;
+  }
+  .ticker-wrap::before, .ticker-wrap::after{
+    content:'';
+    position:absolute;
+    top:0;bottom:0;width:28px;z-index:2;pointer-events:none;
+  }
+  .ticker-wrap::before{left:0;background:linear-gradient(90deg,var(--bg-alt),transparent);}
+  .ticker-wrap::after{right:0;background:linear-gradient(270deg,var(--bg-alt),transparent);}
+  .ticker-track{
+    display:flex;
+    width:max-content;
+    animation:tickerScroll 30s linear infinite;
+  }
+  .ticker-item{
+    display:inline-flex;
+    align-items:baseline;
+    gap:6px;
+    padding:0 18px;
+    font-family:var(--font-mono);
+    font-size:12.5px;
+    color:var(--text-dim);
+    border-right:1px solid var(--border);
+  }
+  .ticker-item .sym{color:var(--accent);font-weight:600;letter-spacing:.02em;}
+  .ticker-item .chg.gain{color:var(--gain);}
+  .ticker-item .chg.loss{color:var(--loss);}
+  @keyframes tickerScroll{ from{transform:translateX(0);} to{transform:translateX(-50%);} }
+  @media (prefers-reduced-motion: reduce){ .ticker-track{animation:none;} }
+
+  /* ---------- Layout ---------- */
+  .shell{max-width:960px;margin:0 auto;padding:18px 16px 90px;}
+  .headline{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px;}
+  .headline h1{
+    font-family:var(--font-display);
+    font-size:22px;
+    font-weight:600;
+    margin:0;
+    letter-spacing:.01em;
+  }
+  .headline .sub{font-size:12px;color:var(--text-faint);margin-top:2px;}
+  .status-pill{
+    display:inline-flex;align-items:center;gap:6px;
+    font-size:11.5px;color:var(--text-dim);
+    background:var(--surface);border:1px solid var(--border);
+    padding:5px 10px;border-radius:999px;white-space:nowrap;
+  }
+  .status-dot{width:7px;height:7px;border-radius:50%;background:var(--gain);}
+  .status-dot.sim{background:var(--accent);}
+  .status-dot.pulse{animation:pulse 1.8s ease-in-out infinite;}
+  @keyframes pulse{0%,100%{opacity:1;}50%{opacity:.35;}}
+  .gear-btn{
+    width:32px;height:32px;border-radius:50%;border:1px solid var(--border);
+    background:var(--surface);color:var(--text-dim);font-size:14px;cursor:pointer;
+    flex-shrink:0;
+  }
+  .gear-btn:hover{color:var(--accent);border-color:var(--accent);}
+  .settings-field label{display:block;font-size:12px;color:var(--text-dim);margin:12px 0 6px;}
+  .settings-field input{
+    width:100%;background:var(--surface);border:1px solid var(--border);color:var(--text);
+    border-radius:10px;padding:10px 12px;font-family:var(--font-mono);font-size:13.5px;
+  }
+  .settings-note{font-size:12px;color:var(--text-faint);line-height:1.6;margin-top:10px;}
+  .settings-note a{color:var(--accent);text-decoration:underline;}
+  .settings-actions{display:flex;gap:8px;margin-top:16px;}
+  .settings-actions .btn{flex:1;}
+  .key-status{font-size:12px;margin-top:8px;min-height:16px;}
+  .key-status.ok{color:var(--gain);}
+  .key-status.err{color:var(--loss);}
+
+  .banner{
+    font-size:12.5px;color:var(--accent);background:var(--accent-soft);
+    border:1px solid rgba(232,169,76,0.35);border-radius:var(--radius);
+    padding:9px 12px;margin-bottom:14px;line-height:1.5;
+  }
+
+  /* ---------- Summary ---------- */
+  .summary{
+    display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px;
+  }
+  .stat-card{
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+    padding:12px 14px;
+  }
+  .stat-card .lbl{font-size:11px;color:var(--text-faint);margin-bottom:6px;}
+  .stat-card .val{font-family:var(--font-mono);font-size:16px;font-weight:600;}
+  .stat-card .val.gain{color:var(--gain);}
+  .stat-card .val.loss{color:var(--loss);}
+  .stat-card .sub{font-family:var(--font-mono);font-size:11px;color:var(--text-faint);margin-top:3px;}
+
+  @media (max-width:640px){
+    .summary{grid-template-columns:repeat(2,1fr);}
+    .headline h1{font-size:19px;}
+  }
+
+  /* ---------- Tabs ---------- */
+  .tabs{
+    display:flex;gap:4px;background:var(--surface);border:1px solid var(--border);
+    border-radius:999px;padding:4px;margin-bottom:14px;
+    position:sticky;top:0;z-index:10;
+  }
+  .tab-btn{
+    flex:1;border:none;background:transparent;color:var(--text-dim);
+    padding:9px 8px;border-radius:999px;font-size:13.5px;font-weight:600;cursor:pointer;
+    transition:background .15s,color .15s;
+  }
+  .tab-btn.active{background:var(--surface-2);color:var(--accent);}
+  .tab-panel{display:none;}
+  .tab-panel.active{display:block;}
+
+  /* ---------- Add symbol ---------- */
+  .add-row{display:flex;gap:8px;margin-bottom:12px;}
+  .add-row input{
+    flex:1;background:var(--surface);border:1px solid var(--border);color:var(--text);
+    border-radius:var(--radius);padding:10px 12px;font-size:14px;font-family:var(--font-mono);
+  }
+  .add-row input::placeholder{color:var(--text-faint);font-family:var(--font-body);}
+  .btn{
+    border:none;border-radius:var(--radius);padding:10px 16px;font-size:13.5px;font-weight:600;
+    cursor:pointer;transition:transform .1s, opacity .15s;
+  }
+  .btn:active{transform:scale(.96);}
+  .btn-accent{background:var(--accent);color:#1a1206;}
+  .btn-ghost{background:var(--surface-2);color:var(--text);}
+  .btn-outline{background:transparent;border:1px solid var(--border);color:var(--text-dim);}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px;}
+  .chip{
+    font-size:11.5px;font-family:var(--font-mono);color:var(--text-dim);
+    background:var(--surface);border:1px solid var(--border);border-radius:999px;
+    padding:5px 10px;cursor:pointer;
+  }
+  .chip:hover{border-color:var(--accent);color:var(--accent);}
+
+  /* ---------- Lists ---------- */
+  .card-list{display:flex;flex-direction:column;gap:8px;}
+  .row-card{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+    padding:12px 14px;cursor:pointer;transition:border-color .15s;
+  }
+  .row-card:hover{border-color:var(--accent);}
+  .row-left{display:flex;flex-direction:column;gap:3px;min-width:0;}
+  .row-sym{font-weight:700;font-size:14.5px;letter-spacing:.01em;}
+  .row-meta{font-size:11px;color:var(--text-faint);font-family:var(--font-mono);}
+  .row-right{text-align:right;flex-shrink:0;}
+  .row-price{font-family:var(--font-mono);font-size:15px;font-weight:600;}
+  .row-chg{font-family:var(--font-mono);font-size:12px;margin-top:2px;}
+  .row-chg.gain{color:var(--gain);}
+  .row-chg.loss{color:var(--loss);}
+  .row-remove{
+    background:none;border:none;color:var(--text-faint);font-size:16px;cursor:pointer;
+    padding:2px 6px;flex-shrink:0;
+  }
+  .row-remove:hover{color:var(--loss);}
+  .sim-tag{font-size:9.5px;color:var(--accent);border:1px solid var(--accent);border-radius:4px;padding:1px 4px;margin-left:5px;}
+  .delay-tag{font-size:9.5px;color:var(--text-dim);border:1px solid var(--border);border-radius:4px;padding:1px 4px;margin-left:5px;}
+
+  .empty{
+    text-align:center;color:var(--text-faint);font-size:13px;padding:40px 10px;
+    border:1px dashed var(--border);border-radius:var(--radius);
+  }
+
+  /* ---------- Portfolio table ---------- */
+  .holding-card .row-meta{margin-top:1px;}
+  .pl-line{display:flex;gap:8px;font-family:var(--font-mono);font-size:11.5px;margin-top:2px;}
+
+  /* ---------- History ---------- */
+  .hist-item{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+    padding:10px 14px;margin-bottom:8px;
+  }
+  .side-badge{font-size:11px;font-weight:700;border-radius:6px;padding:3px 8px;font-family:var(--font-mono);}
+  .side-badge.buy{background:var(--gain-bg);color:var(--gain);}
+  .side-badge.sell{background:var(--loss-bg);color:var(--loss);}
+  .hist-mid{flex:1;min-width:0;padding:0 10px;}
+  .hist-sym{font-weight:600;font-size:13.5px;}
+  .hist-time{font-size:10.5px;color:var(--text-faint);font-family:var(--font-mono);}
+  .hist-amt{text-align:right;font-family:var(--font-mono);font-size:13px;}
+  .hist-fee{font-size:10px;color:var(--text-faint);}
+
+  /* ---------- Modal ---------- */
+  .overlay{
+    position:fixed;inset:0;background:rgba(4,7,14,0.68);backdrop-filter:blur(2px);
+    display:none;align-items:flex-end;justify-content:center;z-index:100;
+  }
+  .overlay.open{display:flex;}
+  .modal{
+    background:var(--bg-alt);border:1px solid var(--border);border-radius:18px 18px 0 0;
+    width:100%;max-width:480px;max-height:88vh;overflow-y:auto;
+    padding:18px 18px 22px;
+    animation:slideUp .22s ease-out;
+  }
+  @media (min-width:640px){
+    .overlay{align-items:center;}
+    .modal{border-radius:18px;}
+  }
+  @keyframes slideUp{from{transform:translateY(24px);opacity:0;}to{transform:translateY(0);opacity:1;}}
+  .modal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;}
+  .modal-head h2{font-family:var(--font-display);font-size:19px;margin:0;}
+  .modal-close{background:none;border:none;color:var(--text-faint);font-size:20px;cursor:pointer;padding:4px;}
+  .modal-price{font-family:var(--font-mono);font-size:26px;font-weight:600;margin:6px 0 2px;}
+  .chart-wrap{height:150px;margin:14px 0;}
+  .side-toggle{display:flex;gap:6px;background:var(--surface);border-radius:999px;padding:4px;margin:14px 0;}
+  .side-toggle button{
+    flex:1;border:none;background:transparent;padding:9px;border-radius:999px;
+    font-weight:700;font-size:13.5px;cursor:pointer;color:var(--text-dim);
+  }
+  .side-toggle button.active.buy{background:var(--gain-bg);color:var(--gain);}
+  .side-toggle button.active.sell{background:var(--loss-bg);color:var(--loss);}
+  .qty-row{display:flex;align-items:center;gap:10px;margin:10px 0;}
+  .qty-btn{
+    width:38px;height:38px;border-radius:10px;border:1px solid var(--border);
+    background:var(--surface);color:var(--text);font-size:18px;cursor:pointer;
+  }
+  .qty-input{
+    flex:1;text-align:center;background:var(--surface);border:1px solid var(--border);
+    color:var(--text);border-radius:10px;padding:9px;font-family:var(--font-mono);font-size:16px;
+  }
+  .order-summary{
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+    padding:12px 14px;margin:12px 0;font-size:13px;
+  }
+  .order-summary div{display:flex;justify-content:space-between;padding:3px 0;color:var(--text-dim);}
+  .order-summary div b{color:var(--text);font-family:var(--font-mono);font-weight:600;}
+  .order-err{color:var(--loss);font-size:12px;margin:6px 0;min-height:16px;}
+  .confirm-btn{width:100%;padding:13px;font-size:14.5px;border-radius:var(--radius);}
+  .confirm-btn.buy{background:var(--gain);color:#06210f;}
+  .confirm-btn.sell{background:var(--loss);color:#2a0808;}
+  .confirm-btn:disabled{opacity:.4;cursor:not-allowed;}
+
+  /* ---------- Toast ---------- */
+  .toast{
+    position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(20px);
+    background:var(--surface-2);border:1px solid var(--border);color:var(--text);
+    padding:11px 18px;border-radius:999px;font-size:13px;z-index:200;
+    opacity:0;transition:opacity .2s, transform .2s;pointer-events:none;
+  }
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+
+  .footnote{font-size:11px;color:var(--text-faint);text-align:center;margin-top:20px;line-height:1.6;}
+</style>
+</head>
+<body>
+
+<div class="ticker-wrap"><div class="ticker-track" id="tickerTrack"></div></div>
+
+<div class="shell">
+  <div class="headline">
+    <div>
+      <h1>模擬交易所</h1>
+      <div class="sub">虛擬下單 · 真實報價</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <div class="status-pill"><span class="status-dot pulse" id="statusDot"></span><span id="statusText">連線中…</span></div>
+      <button class="gear-btn" id="settingsBtn" title="資料來源設定">⚙</button>
+    </div>
+  </div>
+
+  <div class="banner" id="banner" style="display:none;"></div>
+
+  <div class="summary">
+    <div class="stat-card">
+      <div class="lbl">總資產</div>
+      <div class="val" id="statTotal">--</div>
+    </div>
+    <div class="stat-card">
+      <div class="lbl">可用現金</div>
+      <div class="val" id="statCash">--</div>
+    </div>
+    <div class="stat-card">
+      <div class="lbl">未實現損益</div>
+      <div class="val" id="statUnrealized">--</div>
+    </div>
+    <div class="stat-card">
+      <div class="lbl">總損益（含已實現）</div>
+      <div class="val" id="statTotalPL">--</div>
+      <div class="sub" id="statTotalPLPct">--</div>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="watchlist">自選股</button>
+    <button class="tab-btn" data-tab="portfolio">持倉</button>
+    <button class="tab-btn" data-tab="history">交易紀錄</button>
+  </div>
+
+  <div class="tab-panel active" id="panel-watchlist">
+    <div class="add-row">
+      <input type="text" id="symbolInput" placeholder="輸入代號，例如 2330 或 AAPL" autocomplete="off">
+      <button class="btn btn-accent" id="addSymbolBtn">加入</button>
+    </div>
+    <div class="chips" id="quickChips"></div>
+    <div class="card-list" id="watchlistList"></div>
+  </div>
+
+  <div class="tab-panel" id="panel-portfolio">
+    <div class="card-list" id="portfolioList"></div>
+  </div>
+
+  <div class="tab-panel" id="panel-history">
+    <div id="historyList"></div>
+  </div>
+
+  <div style="display:flex;justify-content:center;margin-top:22px;">
+    <button class="btn btn-outline" id="resetBtn">重置模擬帳戶</button>
+  </div>
+
+  <div class="footnote">
+    虛擬資金僅供練習使用，不代表真實買賣。美股報價來自 Finnhub（需自行設定免費金鑰，盤中即時）；台股報價來自台灣證券交易所官方 OpenAPI（免金鑰，僅提供前一交易日收盤價，非盤中即時）。查無資料的代號將以模擬走勢顯示。<br>
+    示範環境不進行跨幣別換算，所有價格以原始報價幣別顯示；交易以「股」為單位，買進費率 0.1425%、賣出費率 0.1425%＋交易稅 0.3%。
+  </div>
+</div>
+
+<div class="overlay" id="overlay">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="modalSymbol">--</h2>
+      <button class="modal-close" id="modalClose">&times;</button>
+    </div>
+    <div class="modal-price" id="modalPrice">--</div>
+    <div class="row-chg" id="modalChg" style="font-size:13px;"></div>
+    <div class="chart-wrap"><canvas id="modalChart"></canvas></div>
+
+    <div class="side-toggle">
+      <button class="active buy" data-side="buy" id="sideBuyBtn">買進</button>
+      <button class="sell" data-side="sell" id="sideSellBtn">賣出</button>
+    </div>
+
+    <div class="qty-row">
+      <button class="qty-btn" id="qtyMinus">−</button>
+      <input type="number" class="qty-input" id="qtyInput" value="10" min="1" step="1">
+      <button class="qty-btn" id="qtyPlus">+</button>
+    </div>
+
+    <div class="order-summary">
+      <div><span>成交價</span><b id="sumPrice">--</b></div>
+      <div><span>股數</span><b id="sumQty">--</b></div>
+      <div><span>金額</span><b id="sumAmount">--</b></div>
+      <div><span>手續費／稅</span><b id="sumFee">--</b></div>
+      <div><span>合計</span><b id="sumTotal">--</b></div>
+      <div id="holdingInfo" style="display:none;"><span>目前持有</span><b id="sumHolding">--</b></div>
+    </div>
+    <div class="order-err" id="orderErr"></div>
+    <button class="btn confirm-btn buy" id="confirmBtn">確認買進</button>
+  </div>
+</div>
+
+<div class="overlay" id="settingsOverlay">
+  <div class="modal">
+    <div class="modal-head">
+      <h2>資料來源設定</h2>
+      <button class="modal-close" id="settingsClose">&times;</button>
+    </div>
+    <div class="settings-note">
+      本站改用 <b>Finnhub</b> 作為美股報價來源，比先前的非官方端點更穩定，但需要一組免費 API 金鑰。註冊約 1 分鐘、免信用卡：<a href="https://finnhub.io/register" target="_blank" rel="noopener">finnhub.io/register</a>，登入後在 Dashboard 複製金鑰貼到下方。
+    </div>
+    <div class="settings-field">
+      <label>Finnhub API 金鑰</label>
+      <input type="text" id="apiKeyInput" placeholder="貼上你的 API 金鑰" autocomplete="off">
+    </div>
+    <div class="key-status" id="keyStatus"></div>
+    <div class="settings-actions">
+      <button class="btn btn-ghost" id="clearKeyBtn">清除金鑰</button>
+      <button class="btn btn-accent" id="saveKeyBtn">儲存並測試</button>
+    </div>
+    <div class="settings-note">
+      台股（例如 2330.TW）改用台灣證券交易所官方 OpenAPI，不需要金鑰即可使用，但只提供「前一交易日收盤價」，並非盤中即時報價，畫面上會以「收盤價」標示。美股則透過 Finnhub 取得盤中即時報價，免費方案每分鐘約 60 次查詢額度。未設定金鑰、或代號查無資料時，會自動切換為模擬走勢並標示「模擬」。
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ================= Constants ================= */
+  var STORAGE_KEY = 'vt_state_v1';
+  var API_KEY_STORAGE = 'vt_finnhub_key';
+  var INITIAL_CASH = 1000000;
+  var BUY_FEE_RATE = 0.001425;
+  var SELL_FEE_RATE = 0.001425;
+  var SELL_TAX_RATE = 0.003;
+  var REFRESH_MS = 20000;
+  var HISTORY_MAX_POINTS = 90;
+  var TWSE_TTL = 180000; // TWSE whole-market dataset only changes once per trading day; cache 3 min
+  var DEFAULT_WATCHLIST = ['AAPL','TSLA','NVDA','MSFT','2330.TW','2317.TW'];
+  var QUICK_ADD = [
+    ['AAPL','Apple'],['TSLA','Tesla'],['NVDA','NVIDIA'],['MSFT','Microsoft'],
+    ['GOOGL','Alphabet'],['AMZN','Amazon'],['META','Meta'],
+    ['2330.TW','台積電'],['2317.TW','鴻海'],['2454.TW','聯發科'],['0050.TW','元大台灣50']
+  ];
+  var SEED_PRICE = {
+    '2330.TW':1015,'2317.TW':203,'2454.TW':1285,'0050.TW':196,
+    'AAPL':228,'TSLA':315,'NVDA':178,'MSFT':512,'GOOGL':196,'AMZN':228,'META':612
+  };
+
+  /* ================= State ================= */
+  var state = null;         // {cash, holdings:{sym:{qty,avgCost}}, transactions:[], watchlist:[]}
+  var prices = {};          // sym -> {price, change, changePercent, prevClose, currency, simulated, ts}
+  var historyStore = {};    // sym -> [{t,p}] rolling window built from successive polls
+  var simSeed = {};         // sym -> {price, dayOpen}
+  var twseCache = {data:null, ts:0, promise:null};
+  var apiKey = '';
+  var liveOk = false;
+  var refreshTimer = null;
+  var activeTab = 'watchlist';
+  var modalSymbol = null;
+  var modalSide = 'buy';
+  var modalChartInstance = null;
+  var saveTimer = null;
+
+  /* ================= Helpers ================= */
+  function fmtMoney(n){
+    if(n===null||n===undefined||isNaN(n)) return '--';
+    var sign = n<0?'-':'';
+    var abs = Math.abs(n);
+    return sign + abs.toLocaleString('en-US',{maximumFractionDigits:2, minimumFractionDigits:2});
+  }
+  function fmtPrice(n){
+    if(n===null||n===undefined||isNaN(n)) return '--';
+    return n.toLocaleString('en-US',{maximumFractionDigits:2, minimumFractionDigits:2});
+  }
+  function fmtPct(n){
+    if(n===null||n===undefined||isNaN(n)) return '--';
+    return (n>=0?'+':'') + n.toFixed(2) + '%';
+  }
+  function relTime(ts){
+    if(!ts) return '';
+    var s = Math.max(0, Math.round((Date.now()-ts)/1000));
+    if(s<60) return s+'秒前';
+    var m = Math.round(s/60);
+    if(m<60) return m+'分鐘前';
+    var h = Math.round(m/60);
+    return h+'小時前';
+  }
+  function fmtDateTime(ts){
+    var d = new Date(ts);
+    var pad = function(x){return String(x).padStart(2,'0');};
+    return (d.getMonth()+1)+'/'+d.getDate()+' '+pad(d.getHours())+':'+pad(d.getMinutes());
+  }
+  function toast(msg){
+    var t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(function(){ t.classList.remove('show'); }, 2200);
+  }
+
+  /* ================= Persistence ================= */
+  function defaultState(){
+    return {
+      cash: INITIAL_CASH,
+      initialCash: INITIAL_CASH,
+      holdings: {},
+      transactions: [],
+      watchlist: DEFAULT_WATCHLIST.slice()
+    };
+  }
+
+  function loadState(){
+    return window.storage.get(STORAGE_KEY, false).then(function(res){
+      if(res && res.value){
+        try{
+          var parsed = JSON.parse(res.value);
+          if(parsed && parsed.holdings) return parsed;
+        }catch(e){}
+      }
+      return defaultState();
+    }).catch(function(){
+      return defaultState();
+    });
+  }
+
+  function saveState(){
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function(){
+      window.storage.set(STORAGE_KEY, JSON.stringify(state), false).catch(function(){});
+    }, 250);
+  }
+
+  function loadApiKey(){
+    return window.storage.get(API_KEY_STORAGE, false).then(function(res){
+      return (res && res.value) ? res.value : '';
+    }).catch(function(){ return ''; });
+  }
+  function saveApiKey(key){
+    apiKey = key;
+    return window.storage.set(API_KEY_STORAGE, key, false).catch(function(){});
+  }
+  function clearApiKey(){
+    apiKey = '';
+    return window.storage.delete(API_KEY_STORAGE, false).catch(function(){});
+  }
+
+  /* ================= Quotes ================= */
+  function symbolUniverse(){
+    var set = {};
+    state.watchlist.forEach(function(s){ set[s]=true; });
+    Object.keys(state.holdings).forEach(function(s){ set[s]=true; });
+    return Object.keys(set);
+  }
+
+  function pushHistory(symbol, price, ts){
+    if(!historyStore[symbol]) historyStore[symbol] = [];
+    var h = historyStore[symbol];
+    h.push({t: ts, p: price});
+    if(h.length > HISTORY_MAX_POINTS) h.shift();
+  }
+
+  function isTwSymbol(sym){ return /\.TWO?$/i.test(sym); }
+
+  function fetchQuote(symbol){
+    if(!apiKey) return Promise.reject(new Error('no api key'));
+    var url = 'https://finnhub.io/api/v1/quote?symbol=' + encodeURIComponent(symbol) + '&token=' + encodeURIComponent(apiKey);
+    return fetch(url, {method:'GET'}).then(function(res){
+      if(!res.ok) throw new Error('bad status ' + res.status);
+      return res.json();
+    }).then(function(data){
+      // Finnhub returns c:0 and all-zero fields for unknown/unsupported symbols (free tier
+      // does not cover most non-US exchanges), so treat that as a failed lookup.
+      if(!data || data.c===undefined || data.c===null || data.c===0) throw new Error('no data for symbol');
+      var price = data.c;
+      var prevClose = data.pc || price;
+      var change = data.d !== undefined && data.d !== null ? data.d : (price - prevClose);
+      var changePercent = data.dp !== undefined && data.dp !== null ? data.dp : (prevClose ? (change/prevClose*100) : 0);
+      return {
+        symbol: symbol, price: price, change: change, changePercent: changePercent,
+        prevClose: prevClose, currency: 'USD', simulated: false, delayed: false, ts: Date.now()
+      };
+    });
+  }
+
+  // Taiwan Stock Exchange official OpenAPI: one call returns the whole listed market's
+  // latest daily OHLC, so we fetch it once and cache it rather than once per symbol.
+  function fetchTwseAll(){
+    var now = Date.now();
+    if(twseCache.data && (now - twseCache.ts) < TWSE_TTL){
+      return Promise.resolve(twseCache.data);
+    }
+    if(twseCache.promise) return twseCache.promise;
+    twseCache.promise = fetch('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL').then(function(res){
+      if(!res.ok) throw new Error('bad status ' + res.status);
+      return res.json();
+    }).then(function(arr){
+      var map = {};
+      if(Array.isArray(arr)){
+        arr.forEach(function(item){
+          if(item && item.Code) map[item.Code] = item;
+        });
+      }
+      twseCache.data = map;
+      twseCache.ts = Date.now();
+      twseCache.promise = null;
+      return map;
+    }).catch(function(err){
+      twseCache.promise = null;
+      throw err;
+    });
+    return twseCache.promise;
+  }
+
+  function fetchTwseQuote(symbol){
+    var code = symbol.replace(/\.TWO?$/i, '');
+    return fetchTwseAll().then(function(map){
+      var item = map[code];
+      if(!item) throw new Error('code not found');
+      var closing = parseFloat(item.ClosingPrice);
+      var change = parseFloat(item.Change);
+      if(isNaN(closing) || closing<=0) throw new Error('no valid price');
+      if(isNaN(change)) change = 0;
+      var prevClose = closing - change;
+      var changePercent = prevClose ? (change/prevClose*100) : 0;
+      return {
+        symbol: symbol, price: closing, change: change, changePercent: changePercent,
+        prevClose: prevClose, currency: 'TWD', simulated: false, delayed: true, ts: Date.now()
+      };
+    });
+  }
+
+  function simulateQuote(symbol){
+    if(!simSeed[symbol]){
+      var seed = SEED_PRICE[symbol] || (50 + Math.random()*450);
+      simSeed[symbol] = {price: seed, dayOpen: seed};
+    }
+    var s = simSeed[symbol];
+    var drift = (Math.random()-0.5) * 0.006; // +-0.6%
+    s.price = Math.max(0.5, s.price * (1+drift));
+    var change = s.price - s.dayOpen;
+    var changePercent = s.dayOpen ? (change/s.dayOpen*100) : 0;
+    return {
+      symbol: symbol, price:s.price, change:change, changePercent:changePercent,
+      prevClose:s.dayOpen, currency:'', simulated:true, delayed:false, ts:Date.now()
+    };
+  }
+
+  function refreshPrices(){
+    var symbols = symbolUniverse();
+    if(symbols.length===0){ renderAll(); return Promise.resolve(); }
+    setStatus('connecting');
+    var anyLive = false;
+    var tasks = symbols.map(function(sym){
+      var p = isTwSymbol(sym) ? fetchTwseQuote(sym) : fetchQuote(sym);
+      return p.then(function(q){
+        anyLive = true;
+        prices[sym] = q;
+      }).catch(function(){
+        prices[sym] = simulateQuote(sym);
+      }).then(function(){
+        pushHistory(sym, prices[sym].price, prices[sym].ts);
+      });
+    });
+    return Promise.all(tasks).then(function(){
+      liveOk = anyLive;
+      setStatus(!apiKey && !anyLive ? 'nokey' : (anyLive ? 'live' : 'sim'));
+      renderAll();
+    });
+  }
+
+  function setStatus(mode){
+    var dot = document.getElementById('statusDot');
+    var text = document.getElementById('statusText');
+    var banner = document.getElementById('banner');
+    dot.classList.remove('sim','pulse');
+    if(mode==='connecting'){
+      dot.classList.add('pulse');
+      text.textContent = '更新中…';
+    } else if(mode==='live'){
+      text.textContent = '已連線';
+      banner.style.display='none';
+    } else if(mode==='nokey'){
+      dot.classList.add('sim');
+      text.textContent = '模擬報價（未設定金鑰）';
+      banner.style.display='block';
+      banner.innerHTML = '尚未設定 Finnhub API 金鑰，美股代號目前以模擬走勢運作；台股代號不受影響，會直接使用證交所收盤資料。點右上角 <b>⚙</b> 設定免費金鑰即可取得美股即時報價。';
+    } else {
+      dot.classList.add('sim');
+      text.textContent = '模擬報價';
+      banner.style.display='block';
+      banner.textContent = '部分代號目前無法取得即時報價（可能是免費方案不支援該市場，或已達查詢額度），已切換為模擬走勢。';
+    }
+  }
+
+  /* ================= Portfolio math ================= */
+  function holdingsValue(){
+    var total = 0;
+    Object.keys(state.holdings).forEach(function(sym){
+      var h = state.holdings[sym];
+      var p = prices[sym] ? prices[sym].price : h.avgCost;
+      total += p * h.qty;
+    });
+    return total;
+  }
+  function unrealizedPL(){
+    var total = 0;
+    Object.keys(state.holdings).forEach(function(sym){
+      var h = state.holdings[sym];
+      var p = prices[sym] ? prices[sym].price : h.avgCost;
+      total += (p - h.avgCost) * h.qty;
+    });
+    return total;
+  }
+  function totalAssets(){ return state.cash + holdingsValue(); }
+  function totalPL(){ return totalAssets() - state.initialCash; }
+
+  /* ================= Rendering ================= */
+  function renderAll(){
+    renderTicker();
+    renderSummary();
+    renderWatchlist();
+    renderPortfolio();
+    renderHistory();
+  }
+
+  function renderTicker(){
+    var symbols = symbolUniverse();
+    var track = document.getElementById('tickerTrack');
+    if(symbols.length===0){ track.innerHTML=''; return; }
+    var itemsHtml = symbols.map(function(sym){
+      var q = prices[sym];
+      if(!q) return '<span class="ticker-item"><span class="sym">'+sym+'</span><span>--</span></span>';
+      var cls = q.changePercent>=0 ? 'gain':'loss';
+      return '<span class="ticker-item"><span class="sym">'+sym+'</span>'+
+        '<span>'+fmtPrice(q.price)+'</span>'+
+        '<span class="chg '+cls+'">'+fmtPct(q.changePercent)+'</span></span>';
+    }).join('');
+    track.innerHTML = itemsHtml + itemsHtml; // duplicate for seamless loop
+    var dur = Math.max(14, symbols.length * 4);
+    track.style.animationDuration = dur + 's';
+  }
+
+  function renderSummary(){
+    var ta = totalAssets();
+    var up = unrealizedPL();
+    var tp = totalPL();
+    var tpPct = state.initialCash ? (tp/state.initialCash*100) : 0;
+    document.getElementById('statTotal').textContent = fmtMoney(ta);
+    document.getElementById('statCash').textContent = fmtMoney(state.cash);
+    var upEl = document.getElementById('statUnrealized');
+    upEl.textContent = (up>=0?'+':'') + fmtMoney(up);
+    upEl.className = 'val ' + (up>=0?'gain':'loss');
+    var tpEl = document.getElementById('statTotalPL');
+    tpEl.textContent = (tp>=0?'+':'') + fmtMoney(tp);
+    tpEl.className = 'val ' + (tp>=0?'gain':'loss');
+    document.getElementById('statTotalPLPct').textContent = fmtPct(tpPct);
+  }
+
+  function renderWatchlist(){
+    var list = document.getElementById('watchlistList');
+    var chips = document.getElementById('quickChips');
+    chips.innerHTML = QUICK_ADD.filter(function(pair){
+      return state.watchlist.indexOf(pair[0])===-1;
+    }).map(function(pair){
+      return '<span class="chip" data-sym="'+pair[0]+'">'+pair[1]+' · '+pair[0]+'</span>';
+    }).join('');
+    Array.prototype.forEach.call(chips.querySelectorAll('.chip'), function(el){
+      el.addEventListener('click', function(){
+        addToWatchlist(el.getAttribute('data-sym'));
+      });
+    });
+
+    if(state.watchlist.length===0){
+      list.innerHTML = '<div class="empty">尚未加入任何自選股，輸入代號開始追蹤。</div>';
+      return;
+    }
+    list.innerHTML = state.watchlist.map(function(sym){
+      var q = prices[sym];
+      var priceHtml = '--', chgHtml = '', simTag='';
+      if(q){
+        var cls = q.changePercent>=0?'gain':'loss';
+        priceHtml = fmtPrice(q.price);
+        chgHtml = '<div class="row-chg '+cls+'">'+fmtPct(q.changePercent)+' ('+(q.change>=0?'+':'')+fmtPrice(q.change)+')</div>';
+        if(q.simulated) simTag = '<span class="sim-tag">模擬</span>';
+        else if(q.delayed) simTag = '<span class="delay-tag">收盤價</span>';
+      }
+      var held = state.holdings[sym];
+      var heldHtml = held ? ('<span class="row-meta">持有 '+held.qty+' 股</span>') : '';
+      return '<div class="row-card" data-sym="'+sym+'">'+
+        '<div class="row-left">'+
+          '<div class="row-sym">'+sym+simTag+'</div>'+
+          '<div class="row-meta">'+(q?relTime(q.ts):'')+'</div>'+
+          heldHtml+
+        '</div>'+
+        '<div class="row-right"><div class="row-price">'+priceHtml+'</div>'+chgHtml+'</div>'+
+        '<button class="row-remove" data-remove="'+sym+'" title="移除">&times;</button>'+
+      '</div>';
+    }).join('');
+
+    Array.prototype.forEach.call(list.querySelectorAll('.row-card'), function(el){
+      el.addEventListener('click', function(ev){
+        if(ev.target && ev.target.hasAttribute('data-remove')) return;
+        openModal(el.getAttribute('data-sym'), 'buy');
+      });
+    });
+    Array.prototype.forEach.call(list.querySelectorAll('[data-remove]'), function(el){
+      el.addEventListener('click', function(ev){
+        ev.stopPropagation();
+        removeFromWatchlist(el.getAttribute('data-remove'));
+      });
+    });
+  }
+
+  function renderPortfolio(){
+    var list = document.getElementById('portfolioList');
+    var syms = Object.keys(state.holdings);
+    if(syms.length===0){
+      list.innerHTML = '<div class="empty">目前沒有持倉，從自選股點選股票即可買進。</div>';
+      return;
+    }
+    list.innerHTML = syms.map(function(sym){
+      var h = state.holdings[sym];
+      var q = prices[sym];
+      var cur = q ? q.price : h.avgCost;
+      var mktVal = cur * h.qty;
+      var pl = (cur - h.avgCost) * h.qty;
+      var plPct = h.avgCost ? ((cur-h.avgCost)/h.avgCost*100) : 0;
+      var cls = pl>=0 ? 'gain':'loss';
+      return '<div class="row-card holding-card" data-sym="'+sym+'">'+
+        '<div class="row-left">'+
+          '<div class="row-sym">'+sym+'</div>'+
+          '<div class="row-meta">'+h.qty+' 股 · 均價 '+fmtPrice(h.avgCost)+'</div>'+
+          '<div class="pl-line"><span class="'+cls+'">'+(pl>=0?'+':'')+fmtMoney(pl)+'</span><span class="'+cls+'">'+fmtPct(plPct)+'</span></div>'+
+        '</div>'+
+        '<div class="row-right"><div class="row-price">'+fmtPrice(cur)+'</div><div class="row-meta">市值 '+fmtMoney(mktVal)+'</div></div>'+
+      '</div>';
+    }).join('');
+    Array.prototype.forEach.call(list.querySelectorAll('.row-card'), function(el){
+      el.addEventListener('click', function(){
+        openModal(el.getAttribute('data-sym'), 'sell');
+      });
+    });
+  }
+
+  function renderHistory(){
+    var list = document.getElementById('historyList');
+    if(state.transactions.length===0){
+      list.innerHTML = '<div class="empty">尚無交易紀錄。</div>';
+      return;
+    }
+    var items = state.transactions.slice().reverse();
+    list.innerHTML = items.map(function(tx){
+      return '<div class="hist-item">'+
+        '<span class="side-badge '+tx.side+'">'+(tx.side==='buy'?'買進':'賣出')+'</span>'+
+        '<div class="hist-mid"><div class="hist-sym">'+tx.symbol+'</div><div class="hist-time">'+fmtDateTime(tx.ts)+' · '+tx.qty+' 股 @ '+fmtPrice(tx.price)+'</div></div>'+
+        '<div><div class="hist-amt">'+fmtMoney(tx.total)+'</div><div class="hist-fee">費用 '+fmtMoney(tx.fee)+'</div></div>'+
+      '</div>';
+    }).join('');
+  }
+
+  /* ================= Watchlist actions ================= */
+  function normalizeSymbol(raw){
+    raw = raw.trim().toUpperCase();
+    if(!raw) return null;
+    if(/^\d{4,6}$/.test(raw)) return raw + '.TW';
+    return raw;
+  }
+  function addToWatchlist(sym){
+    sym = normalizeSymbol(sym);
+    if(!sym) return;
+    if(state.watchlist.indexOf(sym)===-1){
+      state.watchlist.push(sym);
+      saveState();
+      refreshPrices();
+    }
+  }
+  function removeFromWatchlist(sym){
+    var idx = state.watchlist.indexOf(sym);
+    if(idx>-1){
+      state.watchlist.splice(idx,1);
+      saveState();
+      renderAll();
+    }
+  }
+
+  /* ================= Tabs ================= */
+  function initTabs(){
+    Array.prototype.forEach.call(document.querySelectorAll('.tab-btn'), function(btn){
+      btn.addEventListener('click', function(){
+        activeTab = btn.getAttribute('data-tab');
+        Array.prototype.forEach.call(document.querySelectorAll('.tab-btn'), function(b){ b.classList.toggle('active', b===btn); });
+        Array.prototype.forEach.call(document.querySelectorAll('.tab-panel'), function(p){
+          p.classList.toggle('active', p.id === 'panel-'+activeTab);
+        });
+      });
+    });
+  }
+
+  /* ================= Modal / Trade ================= */
+  function openModal(sym, side){
+    modalSymbol = sym;
+    modalSide = side;
+    document.getElementById('modalSymbol').textContent = sym;
+    document.getElementById('qtyInput').value = 10;
+    setModalSide(side);
+    updateModalPriceDisplay();
+    drawModalChart();
+    updateOrderSummary();
+    document.getElementById('overlay').classList.add('open');
+  }
+  function closeModal(){
+    document.getElementById('overlay').classList.remove('open');
+    modalSymbol = null;
+  }
+  function setModalSide(side){
+    modalSide = side;
+    document.getElementById('sideBuyBtn').classList.toggle('active', side==='buy');
+    document.getElementById('sideSellBtn').classList.toggle('active', side==='sell');
+    var confirmBtn = document.getElementById('confirmBtn');
+    confirmBtn.className = 'btn confirm-btn ' + side;
+    confirmBtn.textContent = side==='buy' ? '確認買進' : '確認賣出';
+    updateOrderSummary();
+  }
+  function updateModalPriceDisplay(){
+    var q = prices[modalSymbol];
+    var priceEl = document.getElementById('modalPrice');
+    var chgEl = document.getElementById('modalChg');
+    if(q){
+      priceEl.textContent = fmtPrice(q.price) + (q.currency?(' '+q.currency):'');
+      var cls = q.changePercent>=0?'gain':'loss';
+      chgEl.className = 'row-chg ' + cls;
+      chgEl.textContent = fmtPct(q.changePercent) + ' (' + (q.change>=0?'+':'') + fmtPrice(q.change) + ')' + (q.simulated?' · 模擬報價':(q.delayed?' · 前一交易日收盤':''));
+    } else {
+      priceEl.textContent = '--';
+      chgEl.textContent = '';
+    }
+  }
+  function drawModalChart(){
+    var canvas = document.getElementById('modalChart');
+    var hist = historyStore[modalSymbol] || [];
+    var labels = hist.map(function(pt){
+      var d = new Date(pt.t);
+      return d.getHours()+':'+String(d.getMinutes()).padStart(2,'0');
+    });
+    var data = hist.map(function(pt){ return pt.p; });
+    var rising = data.length>1 ? (data[data.length-1] >= data[0]) : true;
+    var lineColor = rising ? '#33D17A' : '#FF6B6B';
+    if(modalChartInstance){ modalChartInstance.destroy(); }
+    if(!window.Chart || data.length===0) return;
+    modalChartInstance = new Chart(canvas.getContext('2d'), {
+      type:'line',
+      data:{ labels:labels, datasets:[{
+        data:data, borderColor:lineColor, borderWidth:2, pointRadius:0, tension:0.25,
+        fill:true, backgroundColor: rising ? 'rgba(51,209,122,0.08)' : 'rgba(255,107,107,0.08)'
+      }]},
+      options:{
+        responsive:true, maintainAspectRatio:false,
+        plugins:{legend:{display:false}, tooltip:{enabled:false}},
+        scales:{
+          x:{display:false},
+          y:{display:false}
+        },
+        elements:{point:{radius:0}}
+      }
+    });
+  }
+
+  function currentOrderQty(){
+    var v = parseInt(document.getElementById('qtyInput').value, 10);
+    if(isNaN(v) || v<1) v = 1;
+    return v;
+  }
+
+  function updateOrderSummary(){
+    var q = prices[modalSymbol];
+    var price = q ? q.price : 0;
+    var qty = currentOrderQty();
+    var amount = price * qty;
+    var fee, total;
+    var errEl = document.getElementById('orderErr');
+    var confirmBtn = document.getElementById('confirmBtn');
+    errEl.textContent = '';
+    confirmBtn.disabled = false;
+
+    if(modalSide==='buy'){
+      fee = amount * BUY_FEE_RATE;
+      total = amount + fee;
+    } else {
+      fee = amount * (SELL_FEE_RATE + SELL_TAX_RATE);
+      total = amount - fee;
+    }
+
+    document.getElementById('sumPrice').textContent = fmtPrice(price);
+    document.getElementById('sumQty').textContent = qty;
+    document.getElementById('sumAmount').textContent = fmtMoney(amount);
+    document.getElementById('sumFee').textContent = fmtMoney(fee);
+    document.getElementById('sumTotal').textContent = fmtMoney(total);
+
+    var holdEl = document.getElementById('holdingInfo');
+    var held = state.holdings[modalSymbol];
+    if(modalSide==='sell'){
+      holdEl.style.display='flex';
+      document.getElementById('sumHolding').textContent = held ? (held.qty+' 股') : '0 股';
+      if(!held || held.qty < qty){
+        errEl.textContent = '持有股數不足，無法賣出。';
+        confirmBtn.disabled = true;
+      }
+    } else {
+      holdEl.style.display='none';
+      if(total > state.cash){
+        errEl.textContent = '可用現金不足。';
+        confirmBtn.disabled = true;
+      }
+    }
+    if(!q){
+      errEl.textContent = '尚未取得報價，請稍候。';
+      confirmBtn.disabled = true;
+    }
+  }
+
+  function executeOrder(){
+    var q = prices[modalSymbol];
+    if(!q) return;
+    var qty = currentOrderQty();
+    var price = q.price;
+    var amount = price * qty;
+    var fee, total;
+
+    if(modalSide==='buy'){
+      fee = amount * BUY_FEE_RATE;
+      total = amount + fee;
+      if(total > state.cash) return;
+      state.cash -= total;
+      var h = state.holdings[modalSymbol];
+      if(h){
+        var newQty = h.qty + qty;
+        h.avgCost = (h.avgCost*h.qty + amount) / newQty;
+        h.qty = newQty;
+      } else {
+        state.holdings[modalSymbol] = {qty:qty, avgCost:price};
+      }
+    } else {
+      var held = state.holdings[modalSymbol];
+      if(!held || held.qty < qty) return;
+      fee = amount * (SELL_FEE_RATE + SELL_TAX_RATE);
+      total = amount - fee;
+      state.cash += total;
+      held.qty -= qty;
+      if(held.qty <= 0) delete state.holdings[modalSymbol];
+    }
+
+    state.transactions.push({
+      symbol: modalSymbol, side: modalSide, qty: qty, price: price,
+      amount: amount, fee: fee, total: total, ts: Date.now()
+    });
+
+    saveState();
+    renderAll();
+    closeModal();
+    toast((modalSide==='buy'?'已買進 ':'已賣出 ') + qty + ' 股 ' + modalSymbol);
+  }
+
+  /* ================= Init / wiring ================= */
+  function wireEvents(){
+    initTabs();
+
+    document.getElementById('addSymbolBtn').addEventListener('click', function(){
+      var input = document.getElementById('symbolInput');
+      addToWatchlist(input.value);
+      input.value = '';
+    });
+    document.getElementById('symbolInput').addEventListener('keydown', function(e){
+      if(e.key==='Enter'){ document.getElementById('addSymbolBtn').click(); }
+    });
+
+    document.getElementById('modalClose').addEventListener('click', closeModal);
+    document.getElementById('overlay').addEventListener('click', function(e){
+      if(e.target.id==='overlay') closeModal();
+    });
+    document.getElementById('sideBuyBtn').addEventListener('click', function(){ setModalSide('buy'); });
+    document.getElementById('sideSellBtn').addEventListener('click', function(){ setModalSide('sell'); });
+    document.getElementById('qtyMinus').addEventListener('click', function(){
+      var el = document.getElementById('qtyInput');
+      el.value = Math.max(1, currentOrderQty()-1);
+      updateOrderSummary();
+    });
+    document.getElementById('qtyPlus').addEventListener('click', function(){
+      var el = document.getElementById('qtyInput');
+      el.value = currentOrderQty()+1;
+      updateOrderSummary();
+    });
+    document.getElementById('qtyInput').addEventListener('input', updateOrderSummary);
+    document.getElementById('confirmBtn').addEventListener('click', executeOrder);
+
+    document.getElementById('settingsBtn').addEventListener('click', function(){
+      document.getElementById('apiKeyInput').value = apiKey;
+      document.getElementById('keyStatus').textContent = '';
+      document.getElementById('keyStatus').className = 'key-status';
+      document.getElementById('settingsOverlay').classList.add('open');
+    });
+    document.getElementById('settingsClose').addEventListener('click', function(){
+      document.getElementById('settingsOverlay').classList.remove('open');
+    });
+    document.getElementById('settingsOverlay').addEventListener('click', function(e){
+      if(e.target.id==='settingsOverlay') document.getElementById('settingsOverlay').classList.remove('open');
+    });
+    document.getElementById('clearKeyBtn').addEventListener('click', function(){
+      clearApiKey().then(function(){
+        document.getElementById('apiKeyInput').value = '';
+        document.getElementById('keyStatus').textContent = '已清除金鑰，改回模擬報價模式。';
+        document.getElementById('keyStatus').className = 'key-status';
+        refreshPrices();
+      });
+    });
+    document.getElementById('saveKeyBtn').addEventListener('click', function(){
+      var val = document.getElementById('apiKeyInput').value.trim();
+      var statusEl = document.getElementById('keyStatus');
+      if(!val){ statusEl.textContent = '請輸入金鑰。'; statusEl.className='key-status err'; return; }
+      statusEl.textContent = '測試連線中…';
+      statusEl.className = 'key-status';
+      var testUrl = 'https://finnhub.io/api/v1/quote?symbol=AAPL&token=' + encodeURIComponent(val);
+      fetch(testUrl).then(function(res){
+        if(!res.ok) throw new Error('bad status');
+        return res.json();
+      }).then(function(data){
+        if(!data || !data.c){ throw new Error('invalid response'); }
+        return saveApiKey(val).then(function(){
+          statusEl.textContent = '金鑰有效，已儲存！即時報價已啟用。';
+          statusEl.className = 'key-status ok';
+          refreshPrices();
+        });
+      }).catch(function(){
+        statusEl.textContent = '無法驗證金鑰，請確認金鑰正確或稍後再試。';
+        statusEl.className = 'key-status err';
+      });
+    });
+
+    document.getElementById('resetBtn').addEventListener('click', function(){
+      if(confirm('確定要重置模擬帳戶嗎？所有持倉與交易紀錄將會清除。')){
+        state = defaultState();
+        saveState();
+        renderAll();
+        toast('已重置模擬帳戶');
+      }
+    });
+  }
+
+  function init(){
+    wireEvents();
+    Promise.all([loadState(), loadApiKey()]).then(function(results){
+      state = results[0];
+      apiKey = results[1];
+      renderAll();
+      if(!apiKey) setStatus('nokey');
+      refreshPrices().then(function(){
+        refreshTimer = setInterval(refreshPrices, REFRESH_MS);
+      });
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();
+</script>
+</body>
+</html>
